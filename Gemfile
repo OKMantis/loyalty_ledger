@@ -32,3 +32,6 @@ group :development, :test do
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
 end
+
+gem "rspec-rails", "~> 8.1", groups: [:development, :test]
+gem "rack-attack", "~> 6.8", groups: [:development, :test]

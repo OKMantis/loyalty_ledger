@@ -35,6 +35,7 @@ A portfolio piece for a job application. It shows a reviewer that the author can
 - `rack-attack` is currently in the `development, test` group. **Move it to the main group** so rate limiting runs in production.
 - `.github/workflows/ci.yml` has Brakeman and RuboCop jobs. **Add a `test` job** with a `postgres:17` service that runs `bin/rails db:prepare && bundle exec rspec`.
 - Use FactoryBot for test data (Owen's convention). Add `factory_bot_rails` to the test group.
+- CI test job needs `DATABASE_URL` and `LEDGER_API_KEY` env vars, and `postgresql-client-17`: `pg_dump` 17 writes `\restrict` lines into `structure.sql` that the runner's older `psql` rejects (or confirm Rails 8.1 strips them).
 
 ## Approaches considered
 
@@ -54,7 +55,7 @@ All amounts are `bigint`. Everything has explicit FKs and indexes on the FKs.
 
 **accounts**
 - `id`, `member_ref` (string, NOT NULL, the caller's member id), `unit` (string, CHECK in `points`/`usd_cents`), `balance bigint NOT NULL DEFAULT 0 CHECK (balance >= 0)`, timestamps. UNIQUE `(member_ref, unit)`, so one member has at most one points account and one cashback account.
-- No create endpoint (the brief fixes four). Accounts are created by `rake accounts:create[member_ref,unit]`, which prints the id, and `db/seeds.rb` creates two demo accounts for the README curl example. *Builder-check call.*
+- No create endpoint (the brief fixes four). `db/seeds.rb` creates two demo accounts (one points, one usd_cents) for the README curl example; specs use factories.
 - `balance` is a cache of `SUM(ledger_entries.amount)`.
 
 **ledger_entries** (append-only)
@@ -69,7 +70,7 @@ All amounts are `bigint`. Everything has explicit FKs and indexes on the FKs.
 **batch_allocations** (append-only): which batch each debit drew from
 - `id`, `ledger_entry_id` FK (a redeem, expire or reverse entry), `batch_id` FK, `amount bigint CHECK (amount > 0)`, `created_at`.
 
-**Append-only enforcement:** a PL/pgSQL trigger `BEFORE UPDATE OR DELETE` on `ledger_entries` and `batch_allocations` that raises. It goes in a reversible migration (`down` drops the trigger). `TRUNCATE` is not blocked, so test cleanup still works.
+**Append-only enforcement:** a PL/pgSQL trigger `BEFORE UPDATE OR DELETE` on `ledger_entries` and `batch_allocations` that raises. A second trigger on `accounts` and `batches` raises on DELETE and on any UPDATE that changes a column other than `balance`/`remaining`/`updated_at` (so `unit`, `expires_at`, `account_id`, `original` are frozen). It goes in a reversible migration (`down` drops the trigger). `TRUNCATE` is not blocked, so test cleanup still works.
 
 **Schema format:** switch to `config.active_record.schema_format = :sql` (`structure.sql`) so the triggers survive `db:prepare` in CI.
 
@@ -78,19 +79,21 @@ All amounts are `bigint`. Everything has explicit FKs and indexes on the FKs.
 The same shape for every write, in one transaction:
 
 1. Validate params (see Security). If invalid → 422.
-2. **Idempotency:** if an entry with this `idempotency_key` exists, return its original representation with **200** (a fresh write returns 201). If the existing entry's account, type or amount differs from the request → **409**. A race between two first-time requests with the same key ends at the UNIQUE index. Rescue `ActiveRecord::RecordNotUnique`, then re-read and return the original.
-3. `Account.lock.find(id)` (`SELECT … FOR UPDATE`). Unknown account → 404.
-4. Do the operation, append entries and allocations, update `accounts.balance` and `batches.remaining`.
+2. `Account.lock.find(id)` (`SELECT … FOR UPDATE`). Unknown account → 404.
+3. **Idempotency (after the lock,** so same-account retries queue and see the committed row): if an entry with this `idempotency_key` exists, return its original representation with **200** (a fresh write returns 201). If it differs from the request in account, type, amount (for reverse: the resolved default amount) or `reversed_entry_id` → **409**.
+4. Do the operation, append entries and allocations, update `accounts.balance` and `batches.remaining`. Business rejections (422) **raise** so the whole transaction rolls back, including any expiry written in step 4.
+
+The only remaining race is the same key sent to two *different* accounts. It ends at the UNIQUE index. Rescue `ActiveRecord::RecordNotUnique` **outside** the `transaction` block (inside it, Postgres has aborted the transaction and the re-read fails), then re-read and return 200 or 409. Never rescue `CheckViolation` into a business error: it means a bug, and it surfaces as a 500.
 
 **Earn:** `POST /accounts/:id/earn` with `{amount, idempotency_key, reference_id?, expires_at?}`. It inserts a `earn` entry plus a batch. `expires_at` defaults to 12 months from now and must be in the future.
 
 **Redeem:** `POST /accounts/:id/redeem` with `{amount, idempotency_key, reference_id?}`. Under the lock it first **expires the account's due batches** (the same service the job uses), so expired points can never be spent and the balance is accurate. It then allocates FIFO by `expires_at, id` across batches with `remaining > 0`. If the total available is less than the amount → 422, `insufficient_balance`, and nothing is written. Otherwise it inserts one `redeem` entry (−amount) plus one allocation per batch touched.
 
-**Reverse:** `POST /entries/:id/reverse` with `{amount?, idempotency_key, reference_id?}`. Only `earn` entries can be reversed; anything else → 422. `amount` defaults to the earn's full amount. It locks the earn's account and, like redeem, **expires the account's due batches first**, so the result never depends on when the sweep last ran. *Builder-check call.* The allowed amount is the minimum of (the earn amount minus what's already been reversed) and that batch's `remaining`. Over that limit → 422, `exceeds_reversible`. Otherwise it inserts a `reverse` entry (−amount, `reversed_entry_id` set) plus one allocation against that batch. Several partial reversals are allowed, each with its own key. "Exactly once" means the total reversed never exceeds the original, and a retried key never posts twice.
+**Reverse:** `POST /entries/:id/reverse` with `{amount?, idempotency_key, reference_id?}`. Only `earn` entries can be reversed; anything else → 422. `amount` defaults to the earn's full amount. It locks the earn's account and, like redeem, **expires the account's due batches first**, so the result never depends on when the sweep last ran. *Builder-check call.* The allowed amount is that batch's `remaining` (this already implies "never more than the original minus earlier reversals", since every reversal draws down the same batch). Over that limit → 422, `exceeds_reversible`. Otherwise it inserts a `reverse` entry (−amount, `reversed_entry_id` set) plus one allocation against that batch. Several partial reversals are allowed, each with its own key. "Exactly once" means the total reversed never exceeds the original, and a retried key never posts twice.
 
 **Balance:** `GET /accounts/:id/balance` → `{account_id, unit, balance}`. It reads only and never writes. Points that have passed their date but haven't been swept yet still show until the job or the account's next redeem runs. This is documented in the README.
 
-**Expire:** `Ledger::Expire.call(account)` (under the lock) finds batches with `expires_at <= now` and `remaining > 0`. For each one it writes an `expire` entry (−remaining), an allocation, and sets `remaining` to 0. The idempotency key is `expire:batch:<id>`, so a rerun is a no-op. `ExpireBatchesJob` (ActiveJob) iterates accounts with due batches and calls it. `rake ledger:expire` runs the job inline. There's no scheduler: a cron or job runner would call the rake task.
+**Expire:** `Ledger::Expire.call(account)` (under the lock) finds batches with `expires_at <= ?` (bound to Ruby `Time.current`, never SQL `now()`, so `travel_to` works) and `remaining > 0`. For each one it writes an `expire` entry (−remaining), an allocation, and sets `remaining` to 0. The idempotency key is `expire:batch:<id>`, so a rerun is a no-op. `ExpireBatchesJob` (ActiveJob; the brief names an expire job, and it's a few lines) iterates accounts with due batches and calls it, **one transaction per account** (never one around the loop). `rake ledger:expire` runs the job inline. There's no scheduler: a cron or job runner would call the rake task.
 
 Services live in `app/services/ledger/` (`Earn`, `Redeem`, `Reverse`, `Expire`, `Reconcile`). Controllers stay thin.
 
@@ -98,13 +101,16 @@ Services live in `app/services/ledger/` (`Earn`, `Redeem`, `Reverse`, `Expire`, 
 
 `rake ledger:reconcile` → `Ledger::Reconcile.call` returns a list of discrepancies, prints them, and exits 1 if there are any (0 and "ledger reconciled: N accounts, M batches" when clean). It checks:
 
-1. For each account, `balance = SUM(entries.amount)`.
-2. For each batch, `remaining = original − SUM(allocations.amount)`, and `0 <= remaining <= original` (never over-consumed).
-3. For each debit entry (redeem, expire, reverse), `−amount = SUM(its allocations.amount)`.
-4. For each earn, the sum of its reversals is at most the earn amount.
-5. Each batch's `original` equals its earn entry's amount.
+It runs inside one read-only `REPEATABLE READ` transaction, so a write that commits mid-run can't cause a false mismatch.
 
-The reconcile specs prove each check *fails* when a cached value is tampered with (via `update_columns` on the mutable caches).
+1. For each account, `balance = SUM(entries.amount)`.
+2. For each account, `balance = SUM(batches.remaining)`.
+3. For each batch, `remaining = original − SUM(allocations.amount)` (never over-consumed; the range itself is guaranteed by the CHECK).
+4. For each debit entry (redeem, expire, reverse), `−amount = SUM(its allocations.amount)`.
+5. Every allocation's batch belongs to its entry's account, and a reverse's allocations hit only the batch of its `reversed_entry_id`.
+6. Every earn has exactly one batch, and its `original` equals the earn amount.
+
+Specs prove each check *fails* on tampering: the cached columns via `update_columns`, and the append-only tables by `ALTER TABLE … DISABLE TRIGGER` inside the spec.
 
 ## Security (each maps to OWASP Top 10 2021)
 
@@ -112,7 +118,7 @@ The reconcile specs prove each check *fails* when a cached value is tampered wit
 - **A03 Injection / input validation:** `params.permit` allowlist per action. `amount` must be a positive integer within bigint range (string or float input → 422). `idempotency_key` is 1–255 characters and must not start with `expire:` (that prefix is reserved for the expire job, so a caller can't take a batch's key and block its expiry). `reference_id` is at most 255 characters. `expires_at` must be ISO8601 and in the future. Everything goes through AR bind params.
 - **A04 Insecure Design:** DB constraints, locks and append-only triggers (above).
 - **A05 Security Misconfiguration / A02:** secrets only from `ENV` (`LEDGER_API_KEY`, `DATABASE_URL`). Read with `ENV.fetch` by key name. Nothing is hardcoded.
-- **Rate limiting:** `Rack::Attack` throttles each IP to 60 requests a minute (writes) and 300 a minute (all), and over the limit returns 429. The cache store is `Rails.cache` (memory store; noted as single-process in the README). The spec turns it on and resets it around examples.
+- **Rate limiting:** `Rack::Attack` throttles each IP to 60 requests a minute (writes) and 300 a minute (all), and over the limit returns 429. Rack::Attack gets its own `ActiveSupport::Cache::MemoryStore` (test env's `Rails.cache` is `:null_store`, which never counts; noted as single-process in the README). The spec calls `Rack::Attack.reset!` around examples. `LEDGER_API_KEY` is read with `ENV.fetch` at request time, not boot, so Brakeman and eager load don't need it.
 
 ## Error shape
 
@@ -123,12 +129,12 @@ The reconcile specs prove each check *fails* when a cached value is tampered wit
 Request specs for the API contract, service specs for the rules:
 
 1. A repeated idempotency key returns the original result. The balance is credited once, and a mismatched replay returns 409.
-2. A redeem over the balance is rejected. A DB-level spec proves the CHECK on `accounts.balance` and `batches.remaining` rejects a direct overdraw (`update_columns` raises `ActiveRecord::StatementInvalid` / `CheckViolation`).
-3. **Concurrency:** balance 100, two threads each redeem 80 with different keys. Exactly one succeeds, the balance is 20, and reconcile is clean. This needs `use_transactional_fixtures = false` for that example group, with tables truncated around it, and each thread on its own connection (`ActiveRecord::Base.connection_pool.with_connection`). Each thread waits on a shared `Queue`/latch so they start together.
+2. A redeem over the balance is rejected. A DB-level spec proves the CHECK on `accounts.balance` and `batches.remaining` rejects a direct overdraw (`update_columns` raises `ActiveRecord::CheckViolation`, wrapped in `transaction(requires_new: true)` so the test transaction survives; same for trigger specs).
+3. **Concurrency:** balance 100, two threads each redeem 80 with different keys. Assert exactly one 201 and exactly one 422 `insufficient_balance` (not a 500 from the CHECK, which is what you'd get without the lock), the balance is 20, and reconcile is clean. This needs `use_transactional_fixtures = false` for that example group, with one `TRUNCATE accounts, ledger_entries, batches, batch_allocations RESTART IDENTITY` around it (one statement, because of the FKs), and each thread on its own connection (`ActiveRecord::Base.connection_pool.with_connection`). Each thread waits on a shared `Queue`/latch so they start together.
 4. A full reversal, a partial reversal, and several partials that add up to the original succeed. One more is rejected. A reversal after the points are spent is rejected (option A). Replaying a reversal key doesn't double-reverse.
 5. Expired batches are skipped by redeem. The expire job writes offsetting entries and is idempotent when rerun. Uses `travel_to`.
 6. A cashback account (`usd_cents`) behaves identically. A float amount (`"10.5"`) → 422.
-7. The append-only trigger rejects `update`/`destroy` on entries and allocations.
+7. The append-only triggers reject `update`/`destroy` on entries and allocations, and changes to frozen columns on accounts and batches.
 8. Reconcile is clean after a mixed scenario and flags each kind of tampering.
 9. Auth (401), param allowlist (unknown params ignored, bad types 422), rate limit (429).
 
