@@ -4,7 +4,7 @@ module Ledger
   module Write
     def self.call(account_id:, idempotency_key:, expect:)
       ApplicationRecord.transaction do
-        account = Account.lock.find(account_id)
+        account = Account.find(account_id)
         existing = LedgerEntry.find_by(idempotency_key: idempotency_key)
         if existing
           replay(existing, account_id, expect)
