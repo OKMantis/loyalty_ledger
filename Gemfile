@@ -34,4 +34,8 @@ group :development, :test do
 end
 
 gem "rspec-rails", "~> 8.1", groups: [:development, :test]
-gem "rack-attack", "~> 6.8", groups: [:development, :test]
+gem "rack-attack", "~> 6.8"
+
+group :test do
+  gem "factory_bot_rails"
+end
