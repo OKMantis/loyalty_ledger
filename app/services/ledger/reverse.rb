@@ -7,7 +7,8 @@ module Ledger
       amount ||= earn.amount
       Write.call(account_id: earn.account_id, idempotency_key: idempotency_key,
                  expect: { entry_type: "reverse", amount: -amount, reversed_entry_id: earn.id }) do |account|
-        # Re-read under the account lock; a pre-lock load could be stale.
+        Expire.call(account)
+        # Re-read after expiry under the lock; a pre-lock load could be stale.
         batch = earn.batch.reload
         raise ExceedsReversible, "amount exceeds the unspent part of the earn" if amount > batch.remaining
 
