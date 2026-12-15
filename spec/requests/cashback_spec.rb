@@ -10,6 +10,7 @@ RSpec.describe "cashback account (usd_cents)", type: :request do
 
   def balance
     get "/accounts/#{account.id}/balance", headers: auth_headers
+    expect(json["balance"]).to be_a(Integer)
     json
   end
 
@@ -19,7 +20,6 @@ RSpec.describe "cashback account (usd_cents)", type: :request do
     expect(json["amount"]).to be_a(Integer)
     earn_id = json["id"]
     expect(balance).to include("unit" => "usd_cents", "balance" => 1999)
-    expect(json["balance"]).to be_a(Integer)
 
     post "/accounts/#{account.id}/redeem", params: { amount: 999, idempotency_key: "r1" },
                                            as: :json, headers: auth_headers
@@ -36,7 +36,7 @@ RSpec.describe "cashback account (usd_cents)", type: :request do
 
   [ 19.99, "19.99" ].each do |amount|
     it "rejects #{amount.inspect} with 422" do
-      earn(amount)
+      expect { earn(amount) }.not_to change(LedgerEntry, :count)
       expect(response).to have_http_status(:unprocessable_content)
       expect(json["error"]).to eq "invalid_params"
     end
