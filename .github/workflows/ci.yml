@@ -86,5 +86,5 @@ jobs:
         with:
           bundler-cache: true
 
-      - name: Prepare database and run specs
-        run: bin/rails db:prepare && bundle exec rspec
+      - name: Load schema and run specs
+        run: bin/rails db:create db:schema:load && bundle exec rspec
