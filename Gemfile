@@ -33,7 +33,7 @@ group :development, :test do
   gem "rubocop-rails-omakase", require: false
 end
 
-gem "rspec-rails", "~> 8.1", groups: [:development, :test]
+gem "rspec-rails", "~> 8.1", groups: [ :development, :test ]
 gem "rack-attack", "~> 6.8"
 
 group :test do
