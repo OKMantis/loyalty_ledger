@@ -37,7 +37,7 @@ An unredeemed balance is a promise the business owes the member, settled later i
 
 ## Why the ledger is append-only
 
-An auditor needs every balance to trace back to the transactions that produced it. Editing a row to correct an error destroys that trail. An offsetting entry keeps both the error and its fix visible. Database triggers reject UPDATE and DELETE on ledger entries and allocations. The only mutable fields are the cached `accounts.balance` and `batches.remaining`, and `ledger:reconcile` is the tie-out that proves they agree with the detail.
+An auditor needs every balance to trace back to the transactions that produced it. Editing a row to correct an error destroys that trail. An offsetting entry keeps both the error and its fix visible. Database triggers reject UPDATE and DELETE on ledger entries and allocations. The only mutable fields are the cached `accounts.balance` and `batches.remaining` (plus timestamps), and `ledger:reconcile` is the tie-out that proves they agree with the detail.
 
 ## Not built
 
