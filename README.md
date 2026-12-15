@@ -6,16 +6,17 @@ A points and cashback ledger as a Rails 8.1 API. Rules are enforced in Postgres 
 
 Requires Ruby 3.3.14 and PostgreSQL 17 (`db/structure.sql` is dumped by `pg_dump` 17).
 
-    bin/setup
+    bin/setup --skip-server
     export LEDGER_API_KEY=some-long-random-string
     bin/rails db:seed          # two demo accounts: points and usd_cents
     bundle exec rspec
+    bin/rails server
 
 ## API
 
 All requests need `Authorization: Bearer $LEDGER_API_KEY`.
 
-- `POST /accounts/:id/earn` with `amount`, `idempotency_key`, optional `reference_id`, `expires_at`
+- `POST /accounts/:id/earn` with `amount`, `idempotency_key`, optional `reference_id`, `expires_at` (defaults to 12 months after the earn)
 - `POST /accounts/:id/redeem` with `amount`, `idempotency_key`, optional `reference_id`
 - `POST /entries/:id/reverse` with `idempotency_key`, optional `amount`, `reference_id`
 - `GET /accounts/:id/balance`
@@ -26,7 +27,7 @@ All requests need `Authorization: Bearer $LEDGER_API_KEY`.
 
 `amount` is a JSON integer. It is called `amount` rather than `points` because cashback accounts count cents. Errors are `{"error", "message"}`. A new write returns 201, a replayed idempotency key returns 200 with the original body, and a replay that differs from the original returns 409. Redeem spends the soonest-expiring points first.
 
-`GET balance` only reads. Points past their expiry date still show until `rake ledger:expire` or the account's next redeem or reverse sweeps them. `rake ledger:reconcile` checks the cached balances and batch remainders against the ledger and exits 1 on any mismatch.
+`GET balance` only reads. Points past their expiry date still show until `rake ledger:expire` or the account's next redeem or reverse sweeps them. `rake ledger:reconcile` checks that entry sums = balances = batch remainders, allocations = debits, allocations stay on the right account and batch, and each earn has one batch. It exits 1 on any mismatch.
 
 Rate limiting (Rack::Attack, 60 writes and 300 requests per minute per IP) uses a per-process memory store. Counters are per Puma worker, so the effective limit multiplies by `WEB_CONCURRENCY`. A shared store such as Redis is the upgrade path.
 
@@ -36,7 +37,7 @@ An unredeemed balance is a promise the business owes the member, settled later i
 
 ## Why the ledger is append-only
 
-An auditor needs every balance to trace back to the transactions that produced it. Editing a row to correct an error destroys that trail. An offsetting entry keeps both the error and its fix visible. Database triggers reject any update or delete on ledger entries and allocations. `ledger:reconcile` is the tie-out: the cached balances agree with the detail.
+An auditor needs every balance to trace back to the transactions that produced it. Editing a row to correct an error destroys that trail. An offsetting entry keeps both the error and its fix visible. Database triggers reject UPDATE and DELETE on ledger entries and allocations. The only mutable fields are the cached `accounts.balance` and `batches.remaining`, and `ledger:reconcile` is the tie-out that proves they agree with the detail.
 
 ## Not built
 
