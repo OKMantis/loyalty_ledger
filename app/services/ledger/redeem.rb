@@ -26,7 +26,7 @@ module Ledger
       batches.each do |batch|
         break if left.zero?
 
-        take = [batch.remaining, left].min
+        take = [ batch.remaining, left ].min
         batch.update!(remaining: batch.remaining - take)
         BatchAllocation.create!(ledger_entry: entry, batch: batch, amount: take)
         left -= take

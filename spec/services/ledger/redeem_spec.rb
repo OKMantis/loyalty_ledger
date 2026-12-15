@@ -22,7 +22,7 @@ RSpec.describe Ledger::Redeem do
     expect(batch_a.reload.remaining).to eq 0
     expect(batch_b.reload.remaining).to eq 80
     allocations = result.entry.batch_allocations.order(:id).pluck(:batch_id, :amount)
-    expect(allocations).to eq [[batch_a.id, 50], [batch_b.id, 20]]
+    expect(allocations).to eq [ [ batch_a.id, 50 ], [ batch_b.id, 20 ] ]
     expect(account.reload.balance).to eq 80
   end
 
@@ -32,7 +32,7 @@ RSpec.describe Ledger::Redeem do
     expect { redeem(81, key: "r2") }.to raise_error(Ledger::InsufficientBalance)
     expect(LedgerEntry.count).to eq 3
     expect(BatchAllocation.count).to eq 2
-    expect(Batch.order(:id).pluck(:remaining)).to eq [0, 80]
+    expect(Batch.order(:id).pluck(:remaining)).to eq [ 0, 80 ]
     expect(account.reload.balance).to eq 80
   end
 
