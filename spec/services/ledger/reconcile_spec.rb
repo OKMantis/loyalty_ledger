@@ -1,0 +1,63 @@
+require "rails_helper"
+
+RSpec.describe Ledger::Reconcile do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:conn) { ActiveRecord::Base.connection }
+  let(:alice) { create(:account) }
+  let(:bob) { create(:account, :cashback) }
+  let!(:earn_a) { Ledger::Earn.call(account_id: alice.id, amount: 100, idempotency_key: "a1", expires_at: 1.day.from_now).entry }
+  let!(:earn_a2) { Ledger::Earn.call(account_id: alice.id, amount: 50, idempotency_key: "a2", expires_at: 1.year.from_now).entry }
+  let!(:earn_b) { Ledger::Earn.call(account_id: bob.id, amount: 500, idempotency_key: "b1", expires_at: 1.year.from_now).entry }
+
+  def disable_triggers(*tables)
+    tables.each { |t| conn.execute("ALTER TABLE #{t} DISABLE TRIGGER USER") }
+  end
+
+  it "is clean after a mixed scenario" do
+    Ledger::Redeem.call(account_id: alice.id, amount: 60, idempotency_key: "r1")
+    Ledger::Reverse.call(entry_id: earn_b.id, amount: 100, idempotency_key: "v1")
+    Ledger::Redeem.call(account_id: bob.id, amount: 50, idempotency_key: "r2")
+    travel_to(2.days.from_now) { ExpireBatchesJob.perform_now }
+    expect(LedgerEntry.where(entry_type: "expire")).to exist
+    expect(described_class.call).to eq([])
+  end
+
+  it "flags a tampered account balance (checks 1 and 2)" do
+    alice.update_columns(balance: alice.balance + 10)
+    result = described_class.call
+    expect(result).to include(a_string_matching(/check 1.*account #{alice.id}/), a_string_matching(/check 2.*account #{alice.id}/))
+  end
+
+  it "flags a tampered batch remainder (checks 2 and 3)" do
+    batch = earn_a2.batch
+    batch.update_columns(remaining: batch.remaining - 1)
+    result = described_class.call
+    expect(result).to include(a_string_matching(/check 2.*account #{alice.id}/), a_string_matching(/check 3.*batch #{batch.id}/))
+  end
+
+  context "with append-only triggers disabled" do
+    before do
+      Ledger::Redeem.call(account_id: alice.id, amount: 30, idempotency_key: "r1")
+      disable_triggers(:batch_allocations, :ledger_entries, :batches)
+    end
+
+    it "flags an allocation that no longer matches its entry (check 4)" do
+      allocation = BatchAllocation.first
+      conn.execute("UPDATE batch_allocations SET amount = amount + 1 WHERE id = #{allocation.id}")
+      expect(described_class.call).to include(a_string_matching(/check 4.*entry #{allocation.ledger_entry_id}/))
+    end
+
+    it "flags an allocation hitting another account's batch (check 5)" do
+      allocation = BatchAllocation.first
+      conn.execute("UPDATE batch_allocations SET batch_id = #{earn_b.batch.id} WHERE id = #{allocation.id}")
+      expect(described_class.call).to include(a_string_matching(/check 5.*allocation #{allocation.id}/))
+    end
+
+    it "flags an earn without a batch (check 6)" do
+      fresh = Ledger::Earn.call(account_id: alice.id, amount: 7, idempotency_key: "a3").entry
+      conn.execute("DELETE FROM batches WHERE id = #{fresh.batch.id}")
+      expect(described_class.call).to include(a_string_matching(/check 6.*earn entry #{fresh.id}/))
+    end
+  end
+end
