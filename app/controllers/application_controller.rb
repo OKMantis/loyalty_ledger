@@ -1,5 +1,5 @@
 class ApplicationController < ActionController::API
-  MAX_AMOUNT = (2**63) - 1
+  MAX_AMOUNT = 10**12 # one trillion units; keeps sums well inside bigint
 
   before_action :authenticate!
 
@@ -50,10 +50,10 @@ class ApplicationController < ActionController::API
     return if value.nil?
 
     time = Time.iso8601(value) if value.is_a?(String)
-    return time if time && time > Time.current
+    return time if time && time > Time.current && time <= 100.years.from_now
 
-    raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future"
+    raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future (within 100 years)"
   rescue ArgumentError
-    raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future"
+    raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future (within 100 years)"
   end
 end
