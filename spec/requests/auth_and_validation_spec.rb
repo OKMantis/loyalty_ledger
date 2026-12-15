@@ -61,7 +61,7 @@ RSpec.describe "auth and validation", type: :request do
     end
 
     it "rejects a non-string reference_id" do
-      post_earn(reference_id: { a: 1 })
+      post_earn(reference_id: 123)
       expect(response).to have_http_status(:unprocessable_content)
     end
 
