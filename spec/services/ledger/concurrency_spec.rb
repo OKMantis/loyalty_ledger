@@ -44,4 +44,10 @@ RSpec.describe "Concurrent redeems" do
       expect(Ledger::Reconcile.call).to eq([])
     end
   end
+
+  it "runs reconcile in a read-only repeatable read transaction" do
+    probe = "SELECT current_setting('transaction_isolation') AS iso, current_setting('transaction_read_only') AS ro"
+    stub_const("Ledger::Reconcile::CHECKS", { "probe" => [ probe, ->(r) { "#{r['iso']}/#{r['ro']}" } ] })
+    expect(Ledger::Reconcile.call).to eq([ "probe: repeatable read/on" ])
+  end
 end
