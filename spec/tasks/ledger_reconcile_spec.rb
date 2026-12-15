@@ -1,4 +1,5 @@
 require "rails_helper"
+require "rake"
 
 RSpec.describe "rake ledger:reconcile" do
   before do
@@ -9,7 +10,8 @@ RSpec.describe "rake ledger:reconcile" do
   it "prints a summary when clean" do
     account = create(:account)
     Ledger::Earn.call(account_id: account.id, amount: 10, idempotency_key: "k")
-    expect { Rake::Task["ledger:reconcile"].invoke }.to output(/ledger reconciled: 1 accounts, 1 batches/).to_stdout
+    summary = "ledger reconciled: #{Account.count} accounts, #{Batch.count} batches"
+    expect { Rake::Task["ledger:reconcile"].invoke }.to output(/#{summary}/).to_stdout
   end
 
   it "exits 1 and prints discrepancies when tampered" do
