@@ -32,7 +32,7 @@ RSpec.describe "auth and validation", type: :request do
   end
 
   describe "validation" do
-    [ "100", 10.5, "10.5", 0, -5, 2**63, nil ].each do |amount|
+    [ "100", 10.5, "10.5", 0, -5, 2**63, 10**12 + 1, nil ].each do |amount|
       it "rejects amount #{amount.inspect}" do
         post_earn(amount: amount)
         expect(response).to have_http_status(:unprocessable_content)
@@ -58,6 +58,19 @@ RSpec.describe "auth and validation", type: :request do
         post_earn(expires_at: at)
         expect(response).to have_http_status(:unprocessable_content)
       end
+    end
+
+    it "rejects an expires_at far in the future" do
+      post_earn(expires_at: "300000-01-01T00:00:00Z")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["error"]).to eq "invalid_params"
+    end
+
+    it "rejects an earn that would overflow the balance" do
+      account.update_columns(balance: (2**63) - 1)
+      post_earn(amount: 1)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["error"]).to eq "invalid_params"
     end
 
     it "rejects a non-string reference_id" do
