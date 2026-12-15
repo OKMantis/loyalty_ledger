@@ -67,4 +67,12 @@ RSpec.describe Ledger::Reconcile do
       expect(described_class.call).to include(a_string_matching(/check 6.*earn entry #{fresh.id}\b/))
     end
   end
+
+  context "with batches trigger disabled (check 6 original mismatch)" do
+    it "flags a batch whose original differs from its earn amount" do
+      disable_triggers(:batches)
+      conn.execute("UPDATE batches SET original = original + 1, remaining = remaining + 1 WHERE id = #{earn_b.batch.id}")
+      expect(described_class.call).to include(a_string_matching(/check 6.*earn entry #{earn_b.id}\b.*original 501 != amount 500/))
+    end
+  end
 end

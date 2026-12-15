@@ -49,4 +49,29 @@ RSpec.describe Ledger::Redeem do
     expect { redeem(10, key: "a") }.to raise_error(Ledger::IdempotencyConflict)
     expect(account.reload.balance).to eq 150
   end
+
+  it "raises IdempotencyConflict when the same key is reused with a different amount" do
+    redeem(10)
+
+    expect { redeem(11) }.to raise_error(Ledger::IdempotencyConflict)
+    expect(account.reload.balance).to eq 140
+  end
+
+  it "redeems exactly the full balance down to zero" do
+    redeem(150)
+
+    expect(account.reload.balance).to eq 0
+    expect(Batch.pluck(:remaining)).to all(eq 0)
+  end
+
+  it "breaks an expires_at tie by batch id" do
+    tie = 2.years.from_now
+    first = earn(10, key: "t1", expires_at: tie).entry.batch
+    second = earn(10, key: "t2", expires_at: tie).entry.batch
+    redeem(50 + 100) # drain a and b
+    redeem(5, key: "r2")
+
+    expect(first.reload.remaining).to eq 5
+    expect(second.reload.remaining).to eq 10
+  end
 end

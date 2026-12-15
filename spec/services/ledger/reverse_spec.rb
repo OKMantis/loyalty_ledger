@@ -62,4 +62,30 @@ RSpec.describe Ledger::Reverse do
     expect { reverse(5, key: "k2", entry: redeem) }.to raise_error(Ledger::NotReversible)
     expect { reverse(5, key: "k3", entry: reversal) }.to raise_error(Ledger::NotReversible)
   end
+
+  it "conflicts when the same key is used to reverse a different earn" do
+    other = Ledger::Earn.call(account_id: account.id, amount: 100, idempotency_key: "e2").entry
+    reverse(10)
+
+    expect { reverse(10, entry: other) }.to raise_error(Ledger::IdempotencyConflict)
+    expect(account.reload.balance).to eq 190
+  end
+
+  it "replays a default-amount reverse without reversing twice" do
+    first = reverse
+    replay = reverse
+
+    expect(replay.created).to be false
+    expect(replay.entry.id).to eq first.entry.id
+    expect(account.reload.balance).to eq 0
+  end
+
+  it "writes no rows when a reverse is rejected" do
+    expect { reverse(101) }.to raise_error(Ledger::ExceedsReversible)
+
+    expect(LedgerEntry.where(entry_type: "reverse")).to be_empty
+    expect(BatchAllocation.count).to eq 0
+    expect(earn.batch.reload.remaining).to eq 100
+    expect(account.reload.balance).to eq 100
+  end
 end

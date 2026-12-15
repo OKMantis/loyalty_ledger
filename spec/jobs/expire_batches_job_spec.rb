@@ -34,4 +34,21 @@ RSpec.describe ExpireBatchesJob do
       expect(LedgerEntry.where(entry_type: "expire").count).to eq 2
     end
   end
+
+  it "keeps the work already done for earlier accounts when a later account fails" do
+    done = []
+    allow(Ledger::Expire).to receive(:call).and_wrap_original do |original, account, **opts|
+      raise "boom" if done.any?
+
+      done << account.id
+      original.call(account, **opts)
+    end
+
+    travel_to(2.days.from_now) do
+      expect { described_class.perform_now }.to raise_error("boom")
+
+      expect(LedgerEntry.where(entry_type: "expire").pluck(:account_id)).to eq done
+      expect(Account.find(done.first).balance).to eq 0
+    end
+  end
 end

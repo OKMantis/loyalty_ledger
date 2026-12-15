@@ -46,4 +46,32 @@ RSpec.describe "reverse", type: :request do
     expect(response).to have_http_status(:not_found)
     expect(json["error"]).to eq "not_found"
   end
+
+  it "replays a default-amount reverse with 200 and created false" do
+    reverse({ idempotency_key: "k1" })
+    expect(response).to have_http_status(:created)
+
+    reverse({ idempotency_key: "k1" })
+    expect(response).to have_http_status(:ok)
+    expect(json["amount"]).to eq(-100)
+    expect(account.reload.balance).to eq 0
+  end
+
+  it "returns 409 idempotency_conflict for the same key with a different amount" do
+    reverse({ amount: 40, idempotency_key: "k1" })
+    reverse({ amount: 41, idempotency_key: "k1" })
+    expect(response).to have_http_status(:conflict)
+    expect(json["error"]).to eq "idempotency_conflict"
+  end
+
+  it "returns 409 when the key was used to reverse a different earn" do
+    other = Ledger::Earn.call(account_id: account.id, amount: 100, idempotency_key: "e2").entry
+    reverse({ amount: 10, idempotency_key: "k1" })
+    reverse({ amount: 10, idempotency_key: "k1" }, id: other.id)
+    expect(response).to have_http_status(:conflict)
+  end
+
+  it "writes no rows when the reverse is rejected" do
+    expect { reverse({ amount: 101, idempotency_key: "k1" }) }.not_to change { [ LedgerEntry.count, BatchAllocation.count ] }
+  end
 end

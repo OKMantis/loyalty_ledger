@@ -21,4 +21,16 @@ RSpec.describe "rate limiting", type: :request do
     get "/accounts/#{account.id}/balance", headers: auth_headers
     expect(response).to have_http_status(:ok)
   end
+
+  it "keeps a separate write bucket per IP" do
+    freeze_time
+    60.times { |i| earn("k#{i}") }
+
+    post "/accounts/#{account.id}/earn", params: { amount: 1, idempotency_key: "other" }, as: :json,
+                                         headers: auth_headers.merge("REMOTE_ADDR" => "10.9.8.7")
+    expect(response).to have_http_status(:created)
+
+    earn("k60")
+    expect(response).to have_http_status(:too_many_requests)
+  end
 end

@@ -38,4 +38,18 @@ RSpec.describe "Expire-first in Redeem and Reverse" do
       }.to raise_error(Ledger::ExceedsReversible)
     end
   end
+
+  it "rolls back the expire entry when a reverse is rejected after expiry" do
+    earned = earn(100, key: "a", expires_at: 1.day.from_now)
+
+    travel_to(2.days.from_now) do
+      expect {
+        Ledger::Reverse.call(entry_id: earned.id, amount: 10, idempotency_key: "v1")
+      }.to raise_error(Ledger::ExceedsReversible)
+
+      expect(LedgerEntry.where(entry_type: "expire")).to be_empty
+      expect(earned.batch.reload.remaining).to eq 100
+      expect(account.reload.balance).to eq 100
+    end
+  end
 end
