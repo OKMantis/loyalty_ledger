@@ -41,6 +41,7 @@ RSpec.describe "Concurrent redeems" do
       expect(account.reload.balance).to eq 20
       expect(account.ledger_entries.sum(:amount)).to eq 20
       expect(account.batches.sum(:remaining)).to eq 20
+      expect(Ledger::Reconcile.call).to eq([])
     end
   end
 end
