@@ -25,6 +25,8 @@ All requests need `Authorization: Bearer $LEDGER_API_KEY`.
       -H "Authorization: Bearer $LEDGER_API_KEY" -H "Content-Type: application/json" \
       -d '{"amount": 500, "idempotency_key": "order-1001"}'
 
+Limits (422 `invalid_params` otherwise): `amount` is an integer from 1 to 10^12; `idempotency_key` is 1-255 characters and must not start with `expire:`; `reference_id` is at most 255 characters; `expires_at` is ISO8601, in the future and at most 100 years out. An earn that would push the balance past the bigint maximum is also rejected.
+
 `amount` is a JSON integer. It is called `amount` rather than `points` because cashback accounts count cents. Errors are `{"error", "message"}`. A new write returns 201, a replayed idempotency key returns 200 with the original body, and a replay that differs from the original returns 409. Redeem spends the soonest-expiring points first.
 
 `GET balance` only reads. Points past their expiry date still show until `rake ledger:expire` or the account's next redeem or reverse sweeps them. `rake ledger:reconcile` checks that entry sums = balances = batch remainders, allocations = debits, allocations stay on the right account and batch, and each earn has one batch. It exits 1 on any mismatch.
