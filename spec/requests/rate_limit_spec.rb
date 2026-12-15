@@ -1,6 +1,8 @@
 require "rails_helper"
 
 RSpec.describe "rate limiting", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:account) { create(:account) }
 
   def earn(key)
@@ -8,6 +10,7 @@ RSpec.describe "rate limiting", type: :request do
   end
 
   it "allows 60 writes a minute per IP, then returns 429 rate_limited" do
+    freeze_time
     60.times { |i| earn("k#{i}"); expect(response).to have_http_status(:created) }
 
     earn("k60")
