@@ -49,11 +49,9 @@ class ApplicationController < ActionController::API
   def optional_time!(value)
     return if value.nil?
 
-    time = Time.iso8601(value) if value.is_a?(String)
+    time = Time.iso8601(value) rescue nil
     return time if time && time > Time.current && time <= 100.years.from_now
 
-    raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future (within 100 years)"
-  rescue ArgumentError
     raise Ledger::InvalidParams, "expires_at must be an ISO8601 time in the future (within 100 years)"
   end
 end
