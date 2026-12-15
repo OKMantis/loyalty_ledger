@@ -8,9 +8,10 @@ module Ledger
     end
 
     def redeem(account, amount, idempotency_key, reference_id)
-      Expire.call(account)
+      now = Time.current
+      Expire.call(account, now: now)
       # Load after expiry so expired batches (now remaining 0) are not counted.
-      batches = account.batches.where("remaining > 0 AND expires_at > ?", Time.current).order(:expires_at, :id).to_a
+      batches = account.batches.where("remaining > 0 AND expires_at > ?", now).order(:expires_at, :id).to_a
       raise InsufficientBalance, "amount exceeds available balance" if batches.sum(&:remaining) < amount
 
       entry = account.ledger_entries.create!(entry_type: "redeem", amount: -amount,
