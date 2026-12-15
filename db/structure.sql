@@ -54,8 +54,8 @@ CREATE TABLE public.accounts (
     member_ref character varying NOT NULL,
     unit character varying NOT NULL,
     balance bigint DEFAULT 0 NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
+    created_at timestamp(6) with time zone NOT NULL,
+    updated_at timestamp(6) with time zone NOT NULL,
     CONSTRAINT accounts_balance_nonneg CHECK ((balance >= 0)),
     CONSTRAINT accounts_unit_check CHECK (((unit)::text = ANY ((ARRAY['points'::character varying, 'usd_cents'::character varying])::text[])))
 );
@@ -87,8 +87,8 @@ ALTER SEQUENCE public.accounts_id_seq OWNED BY public.accounts.id;
 CREATE TABLE public.ar_internal_metadata (
     key character varying NOT NULL,
     value character varying,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL
+    created_at timestamp(6) with time zone NOT NULL,
+    updated_at timestamp(6) with time zone NOT NULL
 );
 
 
@@ -101,7 +101,7 @@ CREATE TABLE public.batch_allocations (
     ledger_entry_id bigint NOT NULL,
     batch_id bigint NOT NULL,
     amount bigint NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
+    created_at timestamp(6) with time zone NOT NULL,
     CONSTRAINT batch_allocations_amount_positive CHECK ((amount > 0))
 );
 
@@ -135,8 +135,8 @@ CREATE TABLE public.batches (
     earn_entry_id bigint NOT NULL,
     original bigint NOT NULL,
     remaining bigint NOT NULL,
-    expires_at timestamp(6) without time zone NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
+    expires_at timestamp(6) with time zone NOT NULL,
+    created_at timestamp(6) with time zone NOT NULL,
     CONSTRAINT batches_original_positive CHECK ((original > 0)),
     CONSTRAINT batches_remaining_range CHECK (((remaining >= 0) AND (remaining <= original)))
 );
@@ -173,7 +173,7 @@ CREATE TABLE public.ledger_entries (
     idempotency_key character varying NOT NULL,
     reference_id character varying,
     reversed_entry_id bigint,
-    created_at timestamp(6) without time zone NOT NULL,
+    created_at timestamp(6) with time zone NOT NULL,
     CONSTRAINT ledger_entries_reversal_check CHECK ((((entry_type)::text = 'reverse'::text) = (reversed_entry_id IS NOT NULL))),
     CONSTRAINT ledger_entries_sign_check CHECK (((((entry_type)::text = 'earn'::text) AND (amount > 0)) OR (((entry_type)::text <> 'earn'::text) AND (amount < 0)))),
     CONSTRAINT ledger_entries_type_check CHECK (((entry_type)::text = ANY ((ARRAY['earn'::character varying, 'redeem'::character varying, 'expire'::character varying, 'reverse'::character varying])::text[])))

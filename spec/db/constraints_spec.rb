@@ -20,6 +20,12 @@ RSpec.describe "database constraints" do
     let(:batch) { create(:batch, account: account, original: 100, remaining: 100) }
 
     it("rejects negative") { expect_db_rejection(ActiveRecord::CheckViolation) { batch.update_columns(remaining: -1) } }
+    it("rejects original of zero") do
+      expect_db_rejection(ActiveRecord::CheckViolation) { create(:batch, account: account, original: 0, remaining: 0) }
+    end
+    it "stores expires_at as timestamptz" do
+      expect(Batch.columns_hash["expires_at"].sql_type).to match(/with time zone/)
+    end
     it("rejects above original") { expect_db_rejection(ActiveRecord::CheckViolation) { batch.update_columns(remaining: 101) } }
   end
 
@@ -33,6 +39,11 @@ RSpec.describe "database constraints" do
       earn = create(:ledger_entry, account: account)
       expect_db_rejection(ActiveRecord::CheckViolation) { entry(entry_type: "earn", reversed_entry_id: earn.id) }
     end
+  end
+
+  it "rejects a zero batch_allocation amount" do
+    allocation = build(:batch_allocation, amount: 0)
+    expect_db_rejection(ActiveRecord::CheckViolation) { allocation.save! }
   end
 
   it "rejects a duplicate idempotency_key" do
